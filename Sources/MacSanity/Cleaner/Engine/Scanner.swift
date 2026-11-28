@@ -8,7 +8,7 @@ private let log = Logger(subsystem: "com.macsanity.app", category: "Cleaner")
 /// The result of one scan.
 struct ScanResult: Sendable {
     var findings: [Finding]
-    let diskMap: DiskNode?
+    var diskMap: DiskNode?
     let volume: VolumeSummary
     var resolver: ClaimResolver
     let fullDiskAccess: Bool
@@ -133,6 +133,36 @@ enum Scanner {
         return ScanResult(findings: resolved, diskMap: cancel.isCancelled ? nil : diskMap, volume: await volume,
                           resolver: resolver, fullDiskAccess: ctx.fullDiskAccess,
                           duration: Date().timeIntervalSince(start), finishedAt: Date())
+    }
+
+    /// Detectors that look up installed apps.
+    static let inventoryCategories: Set<CleanerCategory> = [.appCaches, .backgroundItems, .installers, .leftovers, .unusedApps]
+    /// Detectors that use the home-folder project walk.
+    static let homeWalkCategories: Set<CleanerCategory> = [.worktrees, .projects]
+
+    /// Rescan one category on its own, without the whole-disk walk; only what
+    /// that detector needs is gathered. Large Files re-walks your home folder
+    /// and returns the Disk Map with that folder updated.
+    static func rescan(_ category: CleanerCategory, diskMap: DiskNode, cancel: CancelFlag) async -> (findings: [Finding], diskMap: DiskNode) {
+        let start = Date()
+        defer { log.info("Cleaner rescan of \(category.rawValue, privacy: .public) in \(Date().timeIntervalSince(start), format: .fixed(precision: 1))s") }
+        let home = NSHomeDirectory()
+        switch category {
+        case .uninstall:
+            return ([], diskMap)
+        case .system:
+            return (await SystemDetector().scan(.minimal(cancel: cancel)), diskMap)
+        case .largeFiles:
+            let map = await DiskMap.rebuild(home, in: diskMap, home: home, cancel: cancel)
+            return (await LargeFilesDetector.findings(map: map, ctx: .minimal(cancel: cancel)), map)
+        default:
+            guard let detector = detectors.first(where: { $0.category == category }) else { return ([], diskMap) }
+            let inventory = inventoryCategories.contains(category) ? await AppInventory.load(home: home) : .empty
+            let running = await MainActor.run { RunningState.current() }
+            let ctx = await ScanContext.make(inventory: inventory, running: running, cancel: cancel,
+                                             walkHome: homeWalkCategories.contains(category))
+            return (await detector.scan(ctx), diskMap)
+        }
     }
 
     /// Drop exact-duplicate paths (higher-priority category keeps them), then

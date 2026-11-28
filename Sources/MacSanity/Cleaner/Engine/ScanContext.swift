@@ -53,18 +53,20 @@ struct ScanContext: Sendable {
         let v = ProcessInfo.processInfo.operatingSystemVersion
         return ScanContext(home: home, uid: getuid(), userVarFolder: DiskIO.userVarFolder(),
                            policy: SafetyPolicy(home: home, userVarFolder: DiskIO.userVarFolder()),
-                           inventory: AppInventory(apps: [], index: AppIndex([]), allBundleIDs: []),
+                           inventory: .empty,
                            running: RunningState(bundleIDs: [], executables: []),
                            osVersion: [v.majorVersion, v.minorVersion, v.patchVersion], now: Date(),
                            fullDiskAccess: FullDiskAccess.isGranted, cancel: cancel, homeWalk: HomeWalk())
     }
 
-    static func make(inventory: AppInventory, running: RunningState, cancel: CancelFlag) async -> ScanContext {
+    /// `walkHome: false` skips the project walk (for a rescan of one category that doesn't need it).
+    static func make(inventory: AppInventory, running: RunningState, cancel: CancelFlag,
+                     walkHome: Bool = true) async -> ScanContext {
         let home = NSHomeDirectory()
         let realVar = DiskIO.userVarFolder()
         let v = ProcessInfo.processInfo.operatingSystemVersion
         let policy = SafetyPolicy(home: home, userVarFolder: realVar)
-        let walk = await HomeWalk.run(home: home, cancel: cancel)
+        let walk = walkHome ? await HomeWalk.run(home: home, cancel: cancel) : HomeWalk()
         return ScanContext(home: home, uid: getuid(), userVarFolder: realVar, policy: policy,
                            inventory: inventory, running: running,
                            osVersion: [v.majorVersion, v.minorVersion, v.patchVersion],

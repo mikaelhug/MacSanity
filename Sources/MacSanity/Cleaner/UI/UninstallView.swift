@@ -64,7 +64,7 @@ struct UninstallView: View {
                     Text(Bytes.format(selectedItems.reduce(0) { $0 + $1.size })).monospacedDigit()
                     Button(model.uninstallApp == nil ? "Move to Trash" : "Uninstall") { Task { await model.uninstall() } }
                         .buttonStyle(.borderedProminent)
-                        .disabled(selectedItems.isEmpty)
+                        .disabled(selectedItems.isEmpty || !model.refreshing.isEmpty)
                 }
                 List(model.uninstallItems, id: \.path) { item in
                     HStack {

@@ -25,6 +25,8 @@ struct AppInventory: Sendable {
 
     func isInstalled(bundleID: String) -> Bool { allBundleIDs.contains(bundleID.lowercased()) }
 
+    static let empty = AppInventory(apps: [], index: AppIndex([]), allBundleIDs: [])
+
     /// Builds the inventory: Spotlight (finds apps anywhere) ∪ a direct walk of
     /// the standard application folders (works even if Spotlight is off).
     static func load(home: String) async -> AppInventory {

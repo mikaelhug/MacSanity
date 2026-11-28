@@ -32,12 +32,46 @@ final class CleanerWindowController: NSObject, NSWindowDelegate {
         // doesn't show its windows' resize cursors or keyboard focus reliably.
         // Act as a regular app (Dock icon) while the cleaner window is open.
         NSApp.setActivationPolicy(.regular)
+        if NSApp.mainMenu == nil { NSApp.mainMenu = Self.makeMainMenu() }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         if let model, model.result == nil, model.phase == .idle { model.startScan() }
     }
 
     var isVisible: Bool { window?.isVisible ?? false }
+
+    /// A regular app needs Edit and Window menus for ⌘C/⌘V/⌘A in text fields
+    /// and ⌘W/⌘M; the menu-bar agent has none of its own.
+    private static func makeMainMenu() -> NSMenu {
+        let main = NSMenu()
+        func submenu(_ title: String, _ items: [NSMenuItem]) {
+            let menu = NSMenu(title: title)
+            items.forEach(menu.addItem)
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.submenu = menu
+            main.addItem(item)
+        }
+        func item(_ title: String, _ action: Selector, _ key: String, _ modifiers: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            return item
+        }
+        submenu("MacSanity", [item("Hide MacSanity", #selector(NSApplication.hide(_:)), "h")])
+        submenu("Edit", [
+            item("Undo", Selector(("undo:")), "z"),
+            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            .separator(),
+            item("Cut", #selector(NSText.cut(_:)), "x"),
+            item("Copy", #selector(NSText.copy(_:)), "c"),
+            item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Select All", #selector(NSText.selectAll(_:)), "a"),
+        ])
+        submenu("Window", [
+            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            item("Close", #selector(NSWindow.performClose(_:)), "w"),
+        ])
+        return main
+    }
 
     /// Developer aid (`MACSANITY_CLEANER_SNAPSHOTS=<dir>`): after the scan, render
     /// each section of this window to PNG — the app captures its own window, so

@@ -41,7 +41,9 @@ struct OverviewView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
-            .disabled(model.selectedFindings.isEmpty || model.phase != .ready)
+            .keyboardShortcut(.delete, modifiers: .command)
+            .disabled(model.selectedFindings.isEmpty || !model.canClean)
+            .help("Review what's checked below, then move it to the Trash (⌘⌫)")
             .padding(.top, 6)
         }
     }
@@ -155,7 +157,8 @@ struct FullDiskAccessSheet: View {
     }
 }
 
-/// Categories as a clean list: icon, name, size. Click to open.
+/// Categories as a clean list: icon, name, size. The checkbox leaves a
+/// category out of "Clean All" (or brings back its Safe items); click the row to open it.
 struct CategoryList: View {
     let model: CleanerModel
 
@@ -163,32 +166,50 @@ struct CategoryList: View {
         let categories = CleanerCategory.displayOrder.filter { model.count(in: $0) > 0 }
         VStack(spacing: 0) {
             ForEach(Array(categories.enumerated()), id: \.element) { index, category in
-                Button {
-                    model.section = .category(category)
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: category.symbol)
-                            .foregroundStyle(Color.accentColor)
-                            .frame(width: 22)
-                        Text(category.title)
-                        Spacer()
-                        let selected = model.selectedSize(in: category)
-                        if selected > 0 {
-                            Text("\(Bytes.text(selected)) selected")
-                                .font(.callout).foregroundStyle(.green)
-                        }
-                        Text(model.summary(in: category))
-                            .monospacedDigit().foregroundStyle(.secondary)
-                            .frame(minWidth: 72, alignment: .trailing)
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                HStack(spacing: 10) {
+                    Toggle("", isOn: Binding(get: { model.isIncluded(category) },
+                                             set: { model.setIncluded(category, $0) }))
+                        .toggleStyle(.checkbox)
+                        .labelsHidden()
+                        .disabled(!model.canInclude(category) || model.isRefreshing(category))
+                        .help(model.canInclude(category) ? "Include in Clean All" : "Nothing here is Safe to preselect — open it to choose")
+                        .accessibilityLabel("Include \(category.title)")
+                    Button {
+                        model.section = .category(category)
+                    } label: {
+                        row(category)
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 11)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
-                if index < categories.count - 1 { Divider().padding(.leading, 50) }
+                .padding(.leading, 14)
+                if index < categories.count - 1 { Divider().padding(.leading, 70) }
             }
         }
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func row(_ category: CleanerCategory) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: category.symbol)
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 22)
+            Text(category.title)
+            Spacer()
+            if model.isRefreshing(category) {
+                ProgressView().controlSize(.small)
+            } else {
+                let selected = model.selectedSize(in: category)
+                if selected > 0 {
+                    Text("\(Bytes.text(selected)) selected")
+                        .font(.callout).foregroundStyle(.green)
+                }
+            }
+            Text(model.summary(in: category))
+                .monospacedDigit().foregroundStyle(.secondary)
+                .frame(minWidth: 72, alignment: .trailing)
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+        }
+        .padding(.trailing, 16).padding(.vertical, 11)
+        .contentShape(Rectangle())
     }
 }

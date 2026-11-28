@@ -25,6 +25,27 @@ struct DiskNode: Sendable, Identifiable, Hashable {
         return nil
     }
 
+    /// Whether `path` is below this node.
+    func contains(_ path: String) -> Bool {
+        path != self.path && path.hasPrefix(self.path == "/" ? "/" : self.path + "/")
+    }
+
+    /// This tree with the node at `target` replaced by `new`; every ancestor's
+    /// size is adjusted, and a node that shrank below the threshold is folded
+    /// into its parent's "smaller items".
+    func replacing(_ target: String, with new: DiskNode, sizeDelta: Int64, unreadableDelta: Int) -> DiskNode {
+        if path == target { return new }
+        guard contains(target) else { return self }
+        let kids = children
+            .map { $0.path == target || $0.contains(target)
+                ? $0.replacing(target, with: new, sizeDelta: sizeDelta, unreadableDelta: unreadableDelta) : $0 }
+            .filter { $0.path != target || $0.size >= DiskMap.threshold }
+            .sorted { $0.size > $1.size }
+        return DiskNode(name: name, path: path, size: max(0, size + sizeDelta), isDirectory: isDirectory,
+                        newest: [newest, new.newest].compactMap { $0 }.max(), children: kids,
+                        unreadable: max(0, unreadable + unreadableDelta))
+    }
+
     /// Every file node at or above `minSize` in this subtree.
     func largeFiles(minSize: Int64) -> [DiskNode] {
         if !isDirectory { return size >= minSize ? [self] : [] }
@@ -58,16 +79,35 @@ enum DiskMap {
     /// (top level, /Users, your home folder) for speed.
     /// `progress` receives the bytes of each finished part of the walk.
     static func build(home: String, cancel: CancelFlag, progress: @escaping @Sendable (Int64) -> Void) async -> DiskNode {
+        await walk(dataRoot, name: "Macintosh HD", split: splitPoints(home: home), cancel: cancel, progress: progress)
+    }
+
+    /// Levels walked in parallel: the top of the volume, your home folder and
+    /// its folders, and the temp areas that hold big trees.
+    private static func splitPoints(home: String) -> Set<String> {
         let homeOnData = dataRoot + home
-        // Split big levels into parallel walks: the top of the volume, your home
-        // folder and its folders, and the temp areas that hold big trees.
         var split: Set<String> = [dataRoot, dataRoot + "/Users", homeOnData, dataRoot + "/private",
                                   dataRoot + "/private/var", dataRoot + "/private/tmp", dataRoot + "/private/var/folders",
                                   homeOnData + "/Library"]
         for child in DiskIO.children(of: homeOnData) where DiskIO.isDirectory(child) && !DiskIO.isSymlink(child) {
             split.insert(child)
         }
-        return await walk(dataRoot, name: "Macintosh HD", split: split, cancel: cancel, progress: progress)
+        return split
+    }
+
+    /// Re-walk one folder of an existing map (`path` as shown, e.g. "~/Library")
+    /// and splice it in, so a refresh doesn't measure the whole disk again.
+    /// "/" rebuilds the whole map.
+    static func rebuild(_ path: String, in map: DiskNode, home: String, cancel: CancelFlag) async -> DiskNode {
+        if path == "/" { return await build(home: home, cancel: cancel) { _ in } }
+        guard let old = map.node(at: path) else { return map }
+        let dataPath = dataRoot + path
+        // The same parallel split as a full walk, limited to this folder.
+        let split = splitPoints(home: home).filter { $0 == dataPath || $0.hasPrefix(dataPath + "/") }.union([dataPath])
+        let fresh = await walk(dataPath, name: old.name, split: split, cancel: cancel) { _ in }
+        guard !cancel.isCancelled else { return map }
+        return map.replacing(path, with: fresh, sizeDelta: fresh.size - old.size,
+                             unreadableDelta: fresh.unreadable - old.unreadable)
     }
 
     private static func walk(_ path: String, name: String, split: Set<String>, cancel: CancelFlag,

@@ -1,3 +1,4 @@
+import AppKit
 import MacSanityCore
 import SwiftUI
 
@@ -11,12 +12,13 @@ struct FindingListView: View {
                 ScanPlaceholder(model: model)
             } else {
                 let groups = model.groupedFindings(in: category)
+                let refreshing = model.isRefreshing(category)
                 List {
                     Section {
-                        header
+                        header(groups.flatMap(\.findings))
                     }
                     if groups.isEmpty {
-                        Text(model.query.isEmpty ? "Nothing found here — nice." : "No matches for “\(model.query)”.")
+                        Text(refreshing ? "Looking…" : model.query.isEmpty ? "Nothing found here — nice." : "No matches for “\(model.query)”.")
                             .foregroundStyle(.secondary)
                     }
                     ForEach(groups, id: \.group) { group in
@@ -25,36 +27,45 @@ struct FindingListView: View {
                                 FindingRow(model: model, finding: finding)
                             }
                         } header: {
-                            HStack {
-                                Text(group.group)
-                                Spacer()
-                                Text(Bytes.format(group.findings.reduce(0) { $0 + $1.size })).monospacedDigit()
-                            }
+                            groupHeader(group.group, group.findings)
                         }
                     }
+                    .disabled(refreshing)
+                    .opacity(refreshing ? 0.5 : 1)
                 }
             }
         }
         .navigationTitle(category.title)
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private func header(_ visible: [Finding]) -> some View {
+        let removable = visible.filter(\.isRemovable)
+        let mixedSafety = removable.contains { $0.safety == .safe } && removable.contains { $0.safety != .safe }
+        return VStack(alignment: .leading, spacing: 12) {
             Text(category.blurb).foregroundStyle(.secondary)
             HStack(spacing: 12) {
-                Menu("Select") {
-                    Button("All Safe") { model.selectAll(in: category, safety: .safe) }
-                    Button("All") { model.selectAll(in: category, safety: nil) }
-                    Divider()
-                    Button("None") { model.selectNone(in: category) }
+                if !removable.isEmpty {
+                    TriStateCheckbox(state: model.checkState(removable), title: "Select All") { model.toggle(removable) }
+                        .fixedSize()
+                        .disabled(model.isRefreshing(category))
+                    if mixedSafety {
+                        Button("Safe Only") { model.selectSafeOnly(in: category) }
+                        .buttonStyle(.link)
+                        .help("Check only the items marked Safe")
+                        .disabled(model.isRefreshing(category))
+                    }
                 }
-                .fixedSize()
                 if category == .leftovers {
                     Toggle("Show uncertain", isOn: $model.showUncertain).toggleStyle(.checkbox)
                 }
                 Spacer()
-                Text("\(Bytes.text(model.selectedSize(in: category))) of \(Bytes.text(model.totalSize(in: category)))")
-                    .foregroundStyle(.secondary).monospacedDigit()
+                if model.isRefreshing(category) {
+                    ProgressView().controlSize(.small)
+                    Text("Rescanning…").foregroundStyle(.secondary)
+                } else {
+                    Text("\(Bytes.text(model.selectedSize(in: category))) of \(Bytes.text(model.totalSize(in: category)))")
+                        .foregroundStyle(.secondary).monospacedDigit()
+                }
                 Picker("Sort", selection: $model.sort) {
                     ForEach(FindingSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
@@ -64,6 +75,22 @@ struct FindingListView: View {
             .controlSize(.small)
         }
         .padding(.vertical, 6)
+    }
+
+    /// One click checks or unchecks the whole group.
+    private func groupHeader(_ title: String, _ findings: [Finding]) -> some View {
+        HStack(spacing: 8) {
+            if findings.contains(where: \.isRemovable) {
+                TriStateCheckbox(state: model.checkState(findings), accessibilityLabel: "Select all in \(title)") {
+                    model.toggle(findings)
+                }
+                .fixedSize()
+                .controlSize(.small)
+            }
+            Text(title)
+            Spacer()
+            Text(Bytes.format(findings.reduce(0) { $0 + $1.size })).monospacedDigit()
+        }
     }
 }
 
@@ -78,6 +105,7 @@ struct FindingRow: View {
                                          set: { model.setSelected(finding, $0) }))
                     .toggleStyle(.checkbox)
                     .labelsHidden()
+                    .allowsHitTesting(false)   // the row's tap toggles it (one handler, no double toggle)
                     .accessibilityLabel("Select \(finding.title)")
             } else {
                 Image(systemName: "info.circle").foregroundStyle(.secondary).frame(width: 14)
@@ -118,6 +146,24 @@ struct FindingRow: View {
             .disabled(finding.items.isEmpty)
         }
         .padding(.vertical, 6)
+        // Click anywhere on the row to check it, not just the box.
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if finding.isRemovable && !model.isRefreshing(finding.category) {
+                model.setSelected(finding, !model.isSelected(finding))
+            }
+        }
+        .contextMenu {
+            Button(finding.items.count > 1 ? "Show \(finding.items.count) Items in Finder" : "Show in Finder") {
+                model.reveal(finding.items.map(\.path))
+            }
+            .disabled(finding.items.isEmpty)
+            Button(finding.items.count > 1 ? "Copy Paths" : "Copy Path") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(finding.items.map(\.path).joined(separator: "\n"), forType: .string)
+            }
+            .disabled(finding.items.isEmpty)
+        }
         // Details on hover instead of extra lines of text.
         .help([finding.details.isEmpty ? nil : finding.details,
                finding.afterRemoval.isEmpty ? nil : "After removal: \(finding.afterRemoval)"]

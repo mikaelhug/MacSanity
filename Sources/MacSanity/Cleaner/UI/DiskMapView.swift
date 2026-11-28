@@ -39,7 +39,12 @@ struct DiskMapView: View {
                         .buttonStyle(.link)
                 }
                 Spacer()
-                Text(Bytes.format(node.size)).monospacedDigit().foregroundStyle(.secondary)
+                if model.diskMapRefreshing {
+                    ProgressView().controlSize(.small)
+                    Text("Measuring…").foregroundStyle(.secondary)
+                } else {
+                    Text(Bytes.format(node.size)).monospacedDigit().foregroundStyle(.secondary)
+                }
             }
         }
     }
